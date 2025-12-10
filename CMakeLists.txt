@@ -3,19 +3,22 @@ project(crm_light C)
 
 set(CMAKE_C_STANDARD 11)
 
-# 📁 подключаем заголовочные файлы
+# Подключаем папку include/
 include_directories(include)
 
-# 📁 указываем все .c-файлы проекта
+# Указываем все .c файлы проекта
 add_executable(crm_light
         src/main.c
         src/input.c
-        src/repository/deal.c
         src/utils.c
         src/console.c
-        include/utils.h
+
         src/repository/client.c
+        src/repository/deal.c
         src/repository/file.c
-        include/file.h
-        # ← новый модуль
+        src/repository/auth_repo.c
+
+        src/repository/session.c
+        src/auth.c
+        src/repository/user_files.c
 )

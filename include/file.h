@@ -3,11 +3,8 @@
 #include "client.h"
 #include "deal.h"
 
-bool flush_all(ClientList *clients, DealList *deals);
+bool save_clients(const ClientList *list, const char *filename);
+bool load_clients(ClientList *list, const char *filename);
 
-bool save_all(const ClientList *clients, const DealList *deals);
-bool load_all(ClientList *clients, DealList *deals);
-
-void init_clients_list(ClientList *list);
-
-void init_deals_list(DealList *dl);
+bool save_deals(const DealList *list, const char *filename);
+bool load_deals(DealList *list, const char *filename);

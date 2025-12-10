@@ -36,4 +36,3 @@ void print_deals_menu(const ClientList *clients, DealList *deals);
 
 void flush_all_menu_option(ClientList *clients, DealList *deals);
 void load_all_menu_option(ClientList *clients, DealList *deals);
-void save_all_menu_option(const ClientList *clients, const DealList *deals);
