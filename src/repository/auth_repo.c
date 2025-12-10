@@ -18,8 +18,8 @@ int find_user(const char *users_filename, const char *username, User *out_user) 
     return 0;
 }
 
-unsigned int simple_hash(const char *password) {
-    unsigned int hash = 0;
+unsigned int simple_hash(const char *password, unsigned int salt) {
+    unsigned int hash = salt;
     for (int i = 0; password[i] != '\0'; ++i) {
         hash = (hash << 3) | (hash >> 29);
         hash ^= (unsigned char)password[i];
