@@ -83,11 +83,11 @@ int main(void) {
         in_read_int("Выбор: ", 0, 2, &ch);
 
         if (ch == 1) {
-            if (auth_register("users.dat", username, sizeof(username))) {
+            if (auth_register("users.json", username, sizeof(username))) {
                 save_session(username);
             }
         } else if (ch == 2) {
-            if (auth_login("users.dat", username, sizeof(username))) {
+            if (auth_login("users.json", username, sizeof(username))) {
                 save_session(username);
             }
         } else if (ch == 0) {

@@ -1,372 +1,457 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
 #include <stdbool.h>
 
 #include "deal.h"
 #include "client.h"
 
+#include "json_reader.h"
+#include "json_writer.h"
+
 #define FILE_VERSION 1
 
-typedef struct {
-    char     magic[4];
-    uint32_t version;
-    uint32_t count;
-    uint32_t next_id;
-    uint32_t checksum;
-} FileHeader;
+static bool parse_client_item(const char **p, Client *out, int *max_id) {
+    if (!json_expect_char(p, '{')) return false;
 
-static uint32_t checksum_sum(const uint8_t *data, size_t len) {
-    uint32_t sum = 0;
-    for (size_t i = 0; i < len; i++) {
-        sum += data[i];
+    Client c;
+    memset(&c, 0, sizeof(c));
+
+    int got_id = 0;
+    int id_val = 0;
+
+    char *name = NULL, *company = NULL, *email = NULL, *phone = NULL, *status = NULL;
+
+    json_skip_ws(p);
+    if (json_expect_char(p, '}')) return false;
+
+    while (1) {
+        char *k = NULL;
+        if (!json_obj_read_key(p, &k)) goto fail;
+
+        if (strcmp(k, "id") == 0) {
+            if (!json_parse_int_raw(p, &id_val)) { free(k); goto fail; }
+            got_id = 1;
+        } else if (strcmp(k, "name") == 0) {
+            if (!json_parse_string_or_null(p, &name)) { free(k); goto fail; }
+        } else if (strcmp(k, "company") == 0) {
+            if (!json_parse_string_or_null(p, &company)) { free(k); goto fail; }
+        } else if (strcmp(k, "email") == 0) {
+            if (!json_parse_string_or_null(p, &email)) { free(k); goto fail; }
+        } else if (strcmp(k, "phone") == 0) {
+            if (!json_parse_string_or_null(p, &phone)) { free(k); goto fail; }
+        } else if (strcmp(k, "status") == 0) {
+            if (!json_parse_string_or_null(p, &status)) { free(k); goto fail; }
+        } else {
+            if (!json_skip_value(p)) { free(k); goto fail; }
+        }
+
+        free(k);
+
+        json_skip_ws(p);
+        if (json_expect_char(p, ',')) continue;
+        if (json_expect_char(p, '}')) break;
+        goto fail;
     }
-    return sum;
-}
 
-static bool write_string(FILE *f, const char *s) {
-    uint32_t len = s ? (uint32_t)strlen(s) : 0;
-    if (fwrite(&len, sizeof(len), 1, f) != 1) return false;
-    if (len > 0 && fwrite(s, 1, len, f) != len) return false;
+    if (!got_id) goto fail;
+
+    c.id = id_val;
+    c.name = name;
+    c.company = company;
+    c.email = email;
+    c.phone = phone;
+    c.status = status;
+
+    if (max_id && c.id > *max_id) *max_id = c.id;
+
+    *out = c;
     return true;
-}
 
+fail:
+    free(name); free(company); free(email); free(phone); free(status);
+    return false;
+}
 
 bool save_clients(const ClientList *list, const char *filename) {
     FILE *f = fopen(filename, "wb");
     if (!f) return false;
 
-    uint8_t *buffer = NULL;
-    size_t bufsize = 0;
+    if (fputc('{', f) == EOF) { fclose(f); return false; }
 
-    FILE *memf = open_memstream((char **)&buffer, &bufsize);
-    if (!memf) {
-        fclose(f);
-        return false;
-    }
+    if (!json_write_key(f, "magic")) { fclose(f); return false; }
+    if (!json_write_escaped(f, "CLNT")) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "version")) { fclose(f); return false; }
+    if (fprintf(f, "%d", FILE_VERSION) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "count")) { fclose(f); return false; }
+    if (fprintf(f, "%u", (unsigned int)list->count) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "next_id")) { fclose(f); return false; }
+    if (fprintf(f, "%d", list->next_id) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "items")) { fclose(f); return false; }
+    if (fputc('[', f) == EOF) { fclose(f); return false; }
 
     for (size_t i = 0; i < list->count; i++) {
         const Client *c = &list->data[i];
+        if (i > 0) if (fputc(',', f) == EOF) { fclose(f); return false; }
 
-        fwrite(&c->id, sizeof(int32_t), 1, memf);
-        write_string(memf, c->name);
-        write_string(memf, c->company);
-        write_string(memf, c->email);
-        write_string(memf, c->phone);
-        write_string(memf, c->status);
+        if (fputc('{', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "id")) { fclose(f); return false; }
+        if (fprintf(f, "%d", c->id) < 0) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "name")) { fclose(f); return false; }
+        if (!json_write_escaped(f, c->name ? c->name : "")) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "company")) { fclose(f); return false; }
+        if (!json_write_escaped(f, c->company ? c->company : "")) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "email")) { fclose(f); return false; }
+        if (!json_write_escaped(f, c->email ? c->email : "")) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "phone")) { fclose(f); return false; }
+        if (!json_write_escaped(f, c->phone ? c->phone : "")) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "status")) { fclose(f); return false; }
+        if (!json_write_escaped(f, c->status ? c->status : "")) { fclose(f); return false; }
+
+        if (fputc('}', f) == EOF) { fclose(f); return false; }
     }
 
-    fclose(memf);
+    if (fputc(']', f) == EOF) { fclose(f); return false; }
+    if (fputc('}', f) == EOF) { fclose(f); return false; }
 
-    uint32_t checksum = checksum_sum(buffer, bufsize);
-
-    FileHeader hdr = {
-        .magic    = {'C','L','N','T'},
-        .version  = FILE_VERSION,
-        .count    = (uint32_t)list->count,
-        .next_id  = (uint32_t)list->next_id,
-        .checksum = checksum
-    };
-
-    fwrite(&hdr, sizeof(hdr), 1, f);
-    fwrite(buffer, 1, bufsize, f);
-
-    free(buffer);
     fclose(f);
     return true;
 }
 
 bool load_clients(ClientList *list, const char *filename) {
-    FILE *f = fopen(filename, "rb");
-    if (!f) {
-        // файла нет — считаем, что список пустой
+    size_t sz = 0;
+    char *buf = json_read_entire_file(filename, &sz);
+    if (!buf) return false;
+
+    const char *p = buf;
+    if (!json_expect_char(&p, '{')) { free(buf); return false; }
+
+    char magic[8] = {0};
+    int version = 0;
+    int count = -1;
+    int next_id = 0;
+
+    ClientList tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.next_id = 1;
+
+    int max_id = 0;
+
+    while (1) {
+        json_skip_ws(&p);
+        if (json_expect_char(&p, '}')) break;
+
+        char *k = NULL;
+        if (!json_obj_read_key(&p, &k)) { free(buf); return false; }
+
+        if (strcmp(k, "magic") == 0) {
+            char *mv = NULL;
+            if (!json_parse_string_raw(&p, &mv)) { free(k); free(buf); return false; }
+            strncpy(magic, mv, sizeof(magic)-1);
+            free(mv);
+        } else if (strcmp(k, "version") == 0) {
+            if (!json_parse_int_raw(&p, &version)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "count") == 0) {
+            if (!json_parse_int_raw(&p, &count)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "next_id") == 0) {
+            if (!json_parse_int_raw(&p, &next_id)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "items") == 0) {
+            if (!json_expect_char(&p, '[')) { free(k); free(buf); return false; }
+
+            json_skip_ws(&p);
+            if (json_expect_char(&p, ']')) {
+                // empty
+            } else {
+                while (1) {
+                    Client c;
+                    memset(&c, 0, sizeof(c));
+
+                    if (!parse_client_item(&p, &c, &max_id)) { free(k); free(buf); free_clients_list(&tmp); return false; }
+
+                    if (!ensure_client_list_capacity(&tmp, tmp.count + 1)) {
+                        free(k); free(buf); free_client(&c); free_clients_list(&tmp); return false;
+                    }
+                    tmp.data[tmp.count++] = c;
+
+                    json_skip_ws(&p);
+                    if (json_expect_char(&p, ',')) continue;
+                    if (json_expect_char(&p, ']')) break;
+
+                    free(k); free(buf); free_clients_list(&tmp);
+                    return false;
+                }
+            }
+        } else {
+            if (!json_skip_value(&p)) { free(k); free(buf); return false; }
+        }
+
+        free(k);
+
+        json_skip_ws(&p);
+        if (json_expect_char(&p, ',')) continue;
+        if (json_expect_char(&p, '}')) break;
+
+        free(buf);
+        free_clients_list(&tmp);
         return false;
     }
 
-    FileHeader hdr;
-    if (fread(&hdr, sizeof(hdr), 1, f) != 1) {
-        printf("Ошибка: файл клиентов повреждён (не удалось прочитать заголовок)\n");
-        fclose(f);
-        return false;
-    }
+    free(buf);
 
-    if (memcmp(hdr.magic, "CLNT", 4) != 0 || hdr.version != FILE_VERSION) {
-        printf("Ошибка: файл клиентов несовместимой версии или испорчен\n");
-        fclose(f);
-        return false;
-    }
-
-    fseek(f, 0, SEEK_END);
-    long body_size = ftell(f) - (long)sizeof(FileHeader);
-    fseek(f, sizeof(FileHeader), SEEK_SET);
-
-    if (body_size < 0) {
-        printf("Ошибка: размер файла клиентов некорректен\n");
-        fclose(f);
-        return false;
-    }
-
-    uint8_t *buffer = malloc((size_t)body_size);
-    if (!buffer) {
-        printf("Ошибка: не хватает памяти для загрузки клиентов\n");
-        fclose(f);
-        return false;
-    }
-
-    if (fread(buffer, 1, (size_t)body_size, f) != (size_t)body_size) {
-        printf("Ошибка: файл клиентов повреждён (не удалось прочитать содержимое)\n");
-        free(buffer);
-        fclose(f);
-        return false;
-    }
-
-    fclose(f);
-
-    uint32_t real_sum = checksum_sum(buffer, (size_t)body_size);
-    if (real_sum != hdr.checksum) {
-        printf("Ошибка: файл клиентов повреждён (контрольная сумма не совпадает)\n");
-        free(buffer);
+    if (strcmp(magic, "CLNT") != 0 || version != FILE_VERSION) {
+        free_clients_list(&tmp);
         return false;
     }
 
     free_clients_list(list);
+    *list = tmp;
 
-    list->count    = hdr.count;
-    list->capacity = hdr.count;
-    list->next_id  = 1;
+    if (next_id > 0) list->next_id = next_id;
+    else list->next_id = max_id + 1;
 
-    if (hdr.count == 0) {
-        free(buffer);
-        return true;
-    }
-
-    list->data = calloc(hdr.count, sizeof(Client));
-    if (!list->data) {
-        printf("Ошибка: не удалось выделить память для клиентов\n");
-        free(buffer);
-        return false;
-    }
-
-    size_t pos = 0;
-    int max_id = 0;
-
-    for (size_t i = 0; i < hdr.count; i++) {
-        Client *c = &list->data[i];
-
-        memcpy(&c->id, buffer + pos, sizeof(int32_t));
-        pos += sizeof(int32_t);
-        if (c->id > max_id) max_id = c->id;
-
-        uint32_t len;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            c->name = malloc(len + 1);
-            memcpy(c->name, buffer + pos, len);
-            c->name[len] = '\0';
-            pos += len;
-        } else c->name = NULL;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            c->company = malloc(len + 1);
-            memcpy(c->company, buffer + pos, len);
-            c->company[len] = '\0';
-            pos += len;
-        } else c->company = NULL;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            c->email = malloc(len + 1);
-            memcpy(c->email, buffer + pos, len);
-            c->email[len] = '\0';
-            pos += len;
-        } else c->email = NULL;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            c->phone = malloc(len + 1);
-            memcpy(c->phone, buffer + pos, len);
-            c->phone[len] = '\0';
-            pos += len;
-        } else c->phone = NULL;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            c->status = malloc(len + 1);
-            memcpy(c->status, buffer + pos, len);
-            c->status[len] = '\0';
-            pos += len;
-        } else c->status = NULL;
-    }
-
-    list->next_id = max_id + 1;
-
-    free(buffer);
+    (void)count;
     return true;
+}
+
+static bool parse_deal_item(const char **p, Deal *out, int *max_id) {
+    if (!json_expect_char(p, '{')) return false;
+
+    Deal d;
+    memset(&d, 0, sizeof(d));
+
+    int got_id = 0, got_client = 0, got_amount = 0, got_status = 0;
+    int id_val = 0, client_val = 0, status_val = 0;
+    double amount_val = 0.0;
+    char *title = NULL, *description = NULL;
+
+    json_skip_ws(p);
+    if (json_expect_char(p, '}')) return false;
+
+    while (1) {
+        char *k = NULL;
+        if (!json_obj_read_key(p, &k)) goto fail;
+
+        if (strcmp(k, "id") == 0) {
+            if (!json_parse_int_raw(p, &id_val)) { free(k); goto fail; }
+            got_id = 1;
+        } else if (strcmp(k, "client_id") == 0) {
+            if (!json_parse_int_raw(p, &client_val)) { free(k); goto fail; }
+            got_client = 1;
+        } else if (strcmp(k, "amount") == 0) {
+            if (!json_parse_double_raw(p, &amount_val)) { free(k); goto fail; }
+            got_amount = 1;
+        } else if (strcmp(k, "status") == 0) {
+            if (!json_parse_int_raw(p, &status_val)) { free(k); goto fail; }
+            got_status = 1;
+        } else if (strcmp(k, "title") == 0) {
+            if (!json_parse_string_or_null(p, &title)) { free(k); goto fail; }
+        } else if (strcmp(k, "description") == 0) {
+            if (!json_parse_string_or_null(p, &description)) { free(k); goto fail; }
+        } else {
+            if (!json_skip_value(p)) { free(k); goto fail; }
+        }
+
+        free(k);
+
+        json_skip_ws(p);
+        if (json_expect_char(p, ',')) continue;
+        if (json_expect_char(p, '}')) break;
+        goto fail;
+    }
+
+    if (!got_id || !got_client || !got_amount || !got_status) goto fail;
+
+    d.id = id_val;
+    d.client_id = client_val;
+    d.amount = amount_val;
+    d.status = (DealStatus)status_val;
+    d.title = title;
+    d.description = description;
+
+    if (max_id && d.id > *max_id) *max_id = d.id;
+
+    *out = d;
+    return true;
+
+fail:
+    free(title); free(description);
+    return false;
 }
 
 bool save_deals(const DealList *dl, const char *filename) {
     FILE *f = fopen(filename, "wb");
     if (!f) return false;
 
-    uint8_t *buffer = NULL;
-    size_t bufsize = 0;
+    if (fputc('{', f) == EOF) { fclose(f); return false; }
 
-    FILE *memf = open_memstream((char **)&buffer, &bufsize);
-    if (!memf) {
-        fclose(f);
-        return false;
-    }
+    if (!json_write_key(f, "magic")) { fclose(f); return false; }
+    if (!json_write_escaped(f, "DEAL")) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "version")) { fclose(f); return false; }
+    if (fprintf(f, "%d", FILE_VERSION) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "count")) { fclose(f); return false; }
+    if (fprintf(f, "%u", (unsigned int)dl->count) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "next_id")) { fclose(f); return false; }
+    if (fprintf(f, "%d", dl->next_id) < 0) { fclose(f); return false; }
+    if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+    if (!json_write_key(f, "items")) { fclose(f); return false; }
+    if (fputc('[', f) == EOF) { fclose(f); return false; }
 
     for (size_t i = 0; i < dl->count; i++) {
         const Deal *d = &dl->data[i];
+        if (i > 0) if (fputc(',', f) == EOF) { fclose(f); return false; }
 
-        fwrite(&d->id,        sizeof(int32_t), 1, memf);
-        fwrite(&d->client_id, sizeof(int32_t), 1, memf);
-        fwrite(&d->amount,    sizeof(double),  1, memf);
+        if (fputc('{', f) == EOF) { fclose(f); return false; }
 
-        int32_t st = (int32_t)d->status;
-        fwrite(&st, sizeof(int32_t), 1, memf);
+        if (!json_write_key(f, "id")) { fclose(f); return false; }
+        if (fprintf(f, "%d", d->id) < 0) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
 
-        write_string(memf, d->title);
-        write_string(memf, d->description);
+        if (!json_write_key(f, "client_id")) { fclose(f); return false; }
+        if (fprintf(f, "%d", d->client_id) < 0) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "amount")) { fclose(f); return false; }
+        if (fprintf(f, "%.17g", d->amount) < 0) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "status")) { fclose(f); return false; }
+        if (fprintf(f, "%d", (int)d->status) < 0) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "title")) { fclose(f); return false; }
+        if (!json_write_escaped(f, d->title ? d->title : "")) { fclose(f); return false; }
+        if (fputc(',', f) == EOF) { fclose(f); return false; }
+
+        if (!json_write_key(f, "description")) { fclose(f); return false; }
+        if (!json_write_escaped(f, d->description ? d->description : "")) { fclose(f); return false; }
+
+        if (fputc('}', f) == EOF) { fclose(f); return false; }
     }
 
-    fclose(memf);
+    if (fputc(']', f) == EOF) { fclose(f); return false; }
+    if (fputc('}', f) == EOF) { fclose(f); return false; }
 
-    uint32_t checksum = checksum_sum(buffer, bufsize);
-
-    FileHeader hdr = {
-        .magic    = {'D','E','A','L'},
-        .version  = FILE_VERSION,
-        .count    = (uint32_t)dl->count,
-        .next_id  = (uint32_t)dl->next_id,
-        .checksum = checksum
-    };
-
-    fwrite(&hdr, sizeof(hdr), 1, f);
-    fwrite(buffer, 1, bufsize, f);
-
-    free(buffer);
     fclose(f);
     return true;
 }
 
 bool load_deals(DealList *dl, const char *filename) {
-    FILE *f = fopen(filename, "rb");
-    if (!f) {
+    size_t sz = 0;
+    char *buf = json_read_entire_file(filename, &sz);
+    if (!buf) return false;
+
+    const char *p = buf;
+    if (!json_expect_char(&p, '{')) { free(buf); return false; }
+
+    char magic[8] = {0};
+    int version = 0;
+    int count = -1;
+    int next_id = 0;
+
+    DealList tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.next_id = 1;
+
+    int max_id = 0;
+
+    while (1) {
+        json_skip_ws(&p);
+        if (json_expect_char(&p, '}')) break;
+
+        char *k = NULL;
+        if (!json_obj_read_key(&p, &k)) { free(buf); return false; }
+
+        if (strcmp(k, "magic") == 0) {
+            char *mv = NULL;
+            if (!json_parse_string_raw(&p, &mv)) { free(k); free(buf); return false; }
+            strncpy(magic, mv, sizeof(magic)-1);
+            free(mv);
+        } else if (strcmp(k, "version") == 0) {
+            if (!json_parse_int_raw(&p, &version)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "count") == 0) {
+            if (!json_parse_int_raw(&p, &count)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "next_id") == 0) {
+            if (!json_parse_int_raw(&p, &next_id)) { free(k); free(buf); return false; }
+        } else if (strcmp(k, "items") == 0) {
+            if (!json_expect_char(&p, '[')) { free(k); free(buf); return false; }
+
+            json_skip_ws(&p);
+            if (json_expect_char(&p, ']')) {
+                // empty
+            } else {
+                while (1) {
+                    Deal d;
+                    memset(&d, 0, sizeof(d));
+
+                    if (!parse_deal_item(&p, &d, &max_id)) { free(k); free(buf); free_deals_list(&tmp); return false; }
+
+                    if (!ensure_deal_list_capacity(&tmp, tmp.count + 1)) {
+                        free(k); free(buf); free_deal(&d); free_deals_list(&tmp); return false;
+                    }
+                    tmp.data[tmp.count++] = d;
+
+                    json_skip_ws(&p);
+                    if (json_expect_char(&p, ',')) continue;
+                    if (json_expect_char(&p, ']')) break;
+
+                    free(k); free(buf); free_deals_list(&tmp);
+                    return false;
+                }
+            }
+        } else {
+            if (!json_skip_value(&p)) { free(k); free(buf); return false; }
+        }
+
+        free(k);
+
+        json_skip_ws(&p);
+        if (json_expect_char(&p, ',')) continue;
+        if (json_expect_char(&p, '}')) break;
+
+        free(buf);
+        free_deals_list(&tmp);
         return false;
     }
 
-    FileHeader hdr;
-    if (fread(&hdr, sizeof(hdr), 1, f) != 1) {
-        fclose(f);
-        return false;
-    }
+    free(buf);
 
-    if (memcmp(hdr.magic, "DEAL", 4) != 0 || hdr.version != FILE_VERSION) {
-        fclose(f);
-        return false;
-    }
-
-    fseek(f, 0, SEEK_END);
-    long body_size = ftell(f) - (long)sizeof(FileHeader);
-    fseek(f, sizeof(FileHeader), SEEK_SET);
-
-    if (body_size < 0) {
-        fclose(f);
-        return false;
-    }
-
-    uint8_t *buffer = malloc((size_t)body_size);
-    if (!buffer) {
-        fclose(f);
-        return false;
-    }
-
-    if (fread(buffer, 1, (size_t)body_size, f) != (size_t)body_size) {
-        free(buffer);
-        fclose(f);
-        return false;
-    }
-
-    fclose(f);
-
-    uint32_t real = checksum_sum(buffer, (size_t)body_size);
-    if (real != hdr.checksum) {
-        printf("Ошибка: файл сделок повреждён (контрольная сумма).\n");
-        free(buffer);
+    if (strcmp(magic, "DEAL") != 0 || version != FILE_VERSION) {
+        free_deals_list(&tmp);
         return false;
     }
 
     free_deals_list(dl);
+    *dl = tmp;
 
-    dl->count    = hdr.count;
-    dl->capacity = hdr.count;
-    dl->next_id  = 1;
+    if (next_id > 0) dl->next_id = next_id;
+    else dl->next_id = max_id + 1;
 
-    if (hdr.count == 0) {
-        free(buffer);
-        return true;
-    }
-
-    dl->data = calloc(hdr.count, sizeof(Deal));
-    if (!dl->data) {
-        free(buffer);
-        return false;
-    }
-
-    size_t pos = 0;
-    int max_id = 0;
-
-    for (size_t i = 0; i < hdr.count; i++) {
-        Deal *d = &dl->data[i];
-
-        memcpy(&d->id, buffer + pos, sizeof(int32_t));
-        pos += sizeof(int32_t);
-        if (d->id > max_id) max_id = d->id;
-
-        memcpy(&d->client_id, buffer + pos, sizeof(int32_t));
-        pos += sizeof(int32_t);
-
-        memcpy(&d->amount, buffer + pos, sizeof(double));
-        pos += sizeof(double);
-
-        int32_t st;
-        memcpy(&st, buffer + pos, sizeof(int32_t));
-        pos += sizeof(int32_t);
-        d->status = (DealStatus)st;
-
-        uint32_t len;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            d->title = malloc(len + 1);
-            memcpy(d->title, buffer + pos, len);
-            d->title[len] = '\0';
-            pos += len;
-        } else d->title = NULL;
-
-        memcpy(&len, buffer + pos, sizeof(len));
-        pos += sizeof(len);
-        if (len > 0) {
-            d->description = malloc(len + 1);
-            memcpy(d->description, buffer + pos, len);
-            d->description[len] = '\0';
-            pos += len;
-        } else d->description = NULL;
-    }
-
-    dl->next_id = max_id + 1;
-
-    free(buffer);
+    (void)count;
     return true;
 }

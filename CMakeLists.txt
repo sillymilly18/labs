@@ -21,4 +21,16 @@ add_executable(crm_light
         src/repository/session.c
         src/auth.c
         src/repository/user_files.c
+        include/parser.h
+        src/repository/parser.c
+        include/serializer.h
+        include/validator.h
+        src/repository/validator.c
+        include/data_adapter.h
+        src/repository/data_adapter.c
+        src/repository/serializer.c
+        src/repository/json_reader.c
+        src/repository/json_writer.c
+        include/json_writer.h
+        include/json_reader.h
 )

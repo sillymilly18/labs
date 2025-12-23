@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 
 typedef struct {
     char username[50];
@@ -8,4 +9,4 @@ typedef struct {
 
 int auth_register(const char *users_filename, char *out_username, size_t out_size);
 int auth_login(const char *users_filename, char *out_username, size_t out_size);
-
+unsigned int simple_hash(const char *password, unsigned int salt);

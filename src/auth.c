@@ -1,9 +1,10 @@
-#include "auth.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+
 #include "auth_repo.h"
+#include "auth.h"
 
 int auth_register(const char *users_filename, char *out_username, size_t out_size) {
     char username[50];
@@ -34,21 +35,21 @@ int auth_register(const char *users_filename, char *out_username, size_t out_siz
         seeded = 1;
     }
 
-    User u = {0};
-    strcpy(u.username, username);
+    User u;
+    memset(&u, 0, sizeof(u));
+    snprintf(u.username, sizeof(u.username), "%s", username);
     u.mefedron = (unsigned int)rand();
     u.password_hash = simple_hash(pass, u.mefedron);
 
-    FILE *f = fopen(users_filename, "ab");
-    if (!f) {
-        printf("Ошибка открытия файла пользователей!\n");
+    if (!add_user(users_filename, &u)) {
+        printf("Ошибка сохранения пользователя!\n");
         return 0;
     }
-    fwrite(&u, sizeof(User), 1, f);
-    fclose(f);
 
-    strncpy(out_username, username, out_size - 1);
-    out_username[out_size - 1] = '\0';
+    if (out_username && out_size > 0) {
+        strncpy(out_username, username, out_size - 1);
+        out_username[out_size - 1] = '\0';
+    }
 
     printf("Регистрация успешна!\n");
     return 1;
@@ -75,9 +76,22 @@ int auth_login(const char *users_filename, char *out_username, size_t out_size) 
         return 0;
     }
 
-    strncpy(out_username, username, out_size - 1);
-    out_username[out_size - 1] = '\0';
+    if (out_username && out_size > 0) {
+        strncpy(out_username, username, out_size - 1);
+        out_username[out_size - 1] = '\0';
+    }
 
     printf("Добро пожаловать, %s!\n", username);
     return 1;
+}
+
+unsigned int simple_hash(const char *password, unsigned int salt) {
+    unsigned int hash = salt;
+
+    for (int i = 0; password[i] != '\0'; ++i) {
+        hash = (hash << 3) | (hash >> 29);
+        hash ^= (unsigned char)password[i];
+    }
+
+    return hash;
 }

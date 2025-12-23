@@ -6,7 +6,6 @@
 
 #include "input.h"
 #include "client.h"
-#include "file.h"
 #include "deal.h"
 #include "utils.h"
 
