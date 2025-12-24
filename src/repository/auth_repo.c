@@ -7,6 +7,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
+#include <limits.h>
 
 #define USERS_MAGIC "USER"
 #define USERS_VERSION 1
@@ -20,17 +21,32 @@ static const char* get_str(const DataNode* obj, const char* key) {
 static int get_int(const DataNode* obj, const char* key, int* out) {
     DataNode* n = obj_get((DataNode*)obj, key);
     if (!n || n->type != NODE_NUMBER) return 0;
+
     double v = n->value.number_value;
     if (!isfinite(v)) return 0;
-    *out = (int)v;
+
+    double iv = floor(v);
+    if (iv != v) return 0;
+
+    if (iv < (double)INT_MIN || iv > (double)INT_MAX) return 0;
+
+    *out = (int)iv;
     return 1;
 }
 
 static int get_uint(const DataNode* obj, const char* key, unsigned int* out) {
-    int v = 0;
-    if (!get_int(obj, key, &v)) return 0;
-    if (v < 0) return 0;
-    *out = (unsigned int)v;
+    DataNode* n = obj_get((DataNode*)obj, key);
+    if (!n || n->type != NODE_NUMBER) return 0;
+
+    double v = n->value.number_value;
+    if (!isfinite(v)) return 0;
+
+    double iv = floor(v);
+    if (iv != v) return 0;
+
+    if (iv < 0.0 || iv > (double)UINT_MAX) return 0;
+
+    *out = (unsigned int)iv;
     return 1;
 }
 
